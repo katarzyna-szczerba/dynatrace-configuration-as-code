@@ -575,6 +575,169 @@ func TestDeployConfigGraph_DoesNotDeployConfigsDependingOnSkippedConfigs(t *test
 	assert.Zero(t, dummyClient.CreatedObjects())
 }
 
+func TestDeployConfigGraph_DoesNotWarnWhenSkippedChildDependsOnSkippedParent(t *testing.T) {
+	projectId := "project1"
+	environmentName := "dev"
+	dashboardApiId := "dashboard"
+
+	parentCoordinate := coordinate.Coordinate{
+		Project:  projectId,
+		Type:     dashboardApiId,
+		ConfigId: "parent-dashboard",
+	}
+
+	childCoordinate := coordinate.Coordinate{
+		Project:  projectId,
+		Type:     dashboardApiId,
+		ConfigId: "child-dashboard",
+	}
+
+	projects := []project.Project{
+		{
+			Id: projectId,
+			Configs: project.ConfigsPerTypePerEnvironments{
+				environmentName: {
+					dashboardApiId: []config.Config{
+						{
+							Coordinate:  parentCoordinate,
+							Environment: environmentName,
+							Type:        config.ClassicApiType{Api: dashboardApiId},
+							Template:    testutils.GenerateDummyTemplate(t),
+							Parameters: map[string]parameter.Parameter{
+								config.NameParameter: &parameter.DummyParameter{
+									Value: "Parent Dashboard",
+								},
+							},
+							Skip: true, // Parent is skipped
+						},
+						{
+							Coordinate:  childCoordinate,
+							Environment: environmentName,
+							Type:        config.ClassicApiType{Api: dashboardApiId},
+							Template:    testutils.GenerateDummyTemplate(t),
+							Parameters: map[string]parameter.Parameter{
+								config.NameParameter: &parameter.DummyParameter{
+									Value: "Child Dashboard",
+								},
+								"parentId": &parameter.DummyParameter{
+									References: []parameter.ParameterReference{
+										{
+											Config:   parentCoordinate,
+											Property: "id",
+										},
+									},
+								},
+							},
+							Skip: true, // Child is also explicitly skipped
+						},
+					},
+				},
+			},
+		},
+	}
+
+	dummyClient := dtclient.DummyConfigClient{}
+	clientSet := client.ClientSet{ConfigClient: &dummyClient, SettingsClient: &dtclient.DummySettingsClient{}}
+
+	clients := dynatrace.EnvironmentClients{
+		dynatrace.EnvironmentInfo{Name: environmentName}: &clientSet,
+	}
+
+	// Capture logs to verify no warning is logged
+	logSpy := bytes.Buffer{}
+	log.PrepareLogging(t.Context(), afero.NewMemMapFs(), false, &logSpy, false, false)
+
+	errs := deploy.DeployForAllEnvironments(t.Context(), projects, clients, deploy.DeployConfigsOptions{})
+	assert.NoError(t, errs)
+	assert.Zero(t, dummyClient.CreatedObjects())
+
+	// Verify that the warning message does NOT appear in logs
+	logOutput := logSpy.String()
+	assert.NotContains(t, logOutput, "Skipping deployment of", "Should not warn when both parent and child are explicitly skipped")
+}
+
+func TestDeployConfigGraph_WarnsWhenNonSkippedChildDependsOnSkippedParent(t *testing.T) {
+	projectId := "project1"
+	environmentName := "dev"
+	dashboardApiId := "dashboard"
+
+	parentCoordinate := coordinate.Coordinate{
+		Project:  projectId,
+		Type:     dashboardApiId,
+		ConfigId: "parent-dashboard",
+	}
+
+	childCoordinate := coordinate.Coordinate{
+		Project:  projectId,
+		Type:     dashboardApiId,
+		ConfigId: "child-dashboard",
+	}
+
+	projects := []project.Project{
+		{
+			Id: projectId,
+			Configs: project.ConfigsPerTypePerEnvironments{
+				environmentName: {
+					dashboardApiId: []config.Config{
+						{
+							Coordinate:  parentCoordinate,
+							Environment: environmentName,
+							Type:        config.ClassicApiType{Api: dashboardApiId},
+							Template:    testutils.GenerateDummyTemplate(t),
+							Parameters: map[string]parameter.Parameter{
+								config.NameParameter: &parameter.DummyParameter{
+									Value: "Parent Dashboard",
+								},
+							},
+							Skip: true, // Parent is skipped
+						},
+						{
+							Coordinate:  childCoordinate,
+							Environment: environmentName,
+							Type:        config.ClassicApiType{Api: dashboardApiId},
+							Template:    testutils.GenerateDummyTemplate(t),
+							Parameters: map[string]parameter.Parameter{
+								config.NameParameter: &parameter.DummyParameter{
+									Value: "Child Dashboard",
+								},
+								"parentId": &parameter.DummyParameter{
+									References: []parameter.ParameterReference{
+										{
+											Config:   parentCoordinate,
+											Property: "id",
+										},
+									},
+								},
+							},
+							Skip: false, // Child is NOT explicitly skipped
+						},
+					},
+				},
+			},
+		},
+	}
+
+	dummyClient := dtclient.DummyConfigClient{}
+	clientSet := client.ClientSet{ConfigClient: &dummyClient, SettingsClient: &dtclient.DummySettingsClient{}}
+
+	clients := dynatrace.EnvironmentClients{
+		dynatrace.EnvironmentInfo{Name: environmentName}: &clientSet,
+	}
+
+	// Capture logs to verify warning IS logged
+	logSpy := bytes.Buffer{}
+	log.PrepareLogging(t.Context(), afero.NewMemMapFs(), false, &logSpy, false, false)
+
+	errs := deploy.DeployForAllEnvironments(t.Context(), projects, clients, deploy.DeployConfigsOptions{})
+	assert.NoError(t, errs)
+	assert.Zero(t, dummyClient.CreatedObjects())
+
+	// Verify that the warning message DOES appear in logs
+	logOutput := logSpy.String()
+	assert.Contains(t, logOutput, "Skipping deployment of", "Should warn when non-skipped child depends on skipped parent")
+	assert.Contains(t, logOutput, childCoordinate.String(), "Warning should mention the child configuration")
+}
+
 func TestDeployConfigGraph_DeploysIndependentConfigurations(t *testing.T) {
 	projectId := "project1"
 	referencedProjectId := "project2"

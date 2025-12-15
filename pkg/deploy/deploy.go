@@ -278,6 +278,7 @@ func deployNode(ctx context.Context, n graph.ConfigNode, configGraph graph.Confi
 	report.GetReporterFromContextOrDiscard(ctx).ReportSuccessfulDeployment(n.Config.Coordinate, objectID, details)
 	slog.InfoContext(ctx, "Deployment successful", statusDeployedAttr())
 	return nil
+
 }
 
 func getObjectIDFromProperties(properties parameter.Properties) (string, error) {
@@ -306,23 +307,26 @@ func removeChildren(ctx context.Context, parent, root graph.ConfigNode, configGr
 		}
 		childCfg := child.Config
 
-		l := slog.With(
-			slog.Any("parent", parent.Config.Coordinate),
-			slog.Any("deploymentFailed", failed),
-			slog.Any("child", childCfg.Coordinate),
-			statusDeploymentSkippedAttr())
+		// Skip warning if the child config is already explicitly marked to skip
+		if !childCfg.Skip {
+			l := slog.With(
+				slog.Any("parent", parent.Config.Coordinate),
+				slog.Any("deploymentFailed", failed),
+				slog.Any("child", childCfg.Coordinate),
+				statusDeploymentSkippedAttr())
 
-		// after the first iteration
-		var skipDeploymentWarning string
-		if parent != root {
-			l = l.With(slog.Any("root", root.Config.Coordinate))
-			skipDeploymentWarning = fmt.Sprintf("Skipping deployment of %v, as it depends on %v which was not deployed after root dependency configuration %v %s", childCfg.Coordinate, parent.Config.Coordinate, root.Config.Coordinate, reason)
-		} else {
-			skipDeploymentWarning = fmt.Sprintf("Skipping deployment of %v, as it depends on %v which %s", childCfg.Coordinate, parent.Config.Coordinate, reason)
+			// after the first iteration
+			var skipDeploymentWarning string
+			if parent != root {
+				l = l.With(slog.Any("root", root.Config.Coordinate))
+				skipDeploymentWarning = fmt.Sprintf("Skipping deployment of %v, as it depends on %v which was not deployed after root dependency configuration %v %s", childCfg.Coordinate, parent.Config.Coordinate, root.Config.Coordinate, reason)
+			} else {
+				skipDeploymentWarning = fmt.Sprintf("Skipping deployment of %v, as it depends on %v which %s", childCfg.Coordinate, parent.Config.Coordinate, reason)
+			}
+
+			l.WarnContext(ctx, skipDeploymentWarning)
+			report.GetReporterFromContextOrDiscard(ctx).ReportSkippedDeployment(childCfg.Coordinate, []report.Detail{{Type: report.DetailTypeWarn, Message: skipDeploymentWarning}})
 		}
-
-		l.WarnContext(ctx, skipDeploymentWarning)
-		report.GetReporterFromContextOrDiscard(ctx).ReportSkippedDeployment(childCfg.Coordinate, []report.Detail{{Type: report.DetailTypeWarn, Message: skipDeploymentWarning}})
 
 		removeChildren(ctx, child, root, configGraph, failed)
 
