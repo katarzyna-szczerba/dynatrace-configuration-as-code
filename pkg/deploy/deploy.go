@@ -307,8 +307,12 @@ func removeChildren(ctx context.Context, parent, root graph.ConfigNode, configGr
 		}
 		childCfg := child.Config
 
-		// Skip warning if the child config is already explicitly marked to skip
-		if !childCfg.Skip {
+		if childCfg.Skip {
+			// Child is explicitly marked to skip - log INFO instead of WARNING
+			childCtx := context.WithValue(ctx, log.CtxKeyCoord{}, childCfg.Coordinate)
+			slog.InfoContext(childCtx, "Skipping deployment of config", statusDeploymentSkippedAttr())
+		} else {
+			// Child is not explicitly skipped - log WARNING as it's being skipped due to parent dependency
 			l := slog.With(
 				slog.Any("parent", parent.Config.Coordinate),
 				slog.Any("deploymentFailed", failed),

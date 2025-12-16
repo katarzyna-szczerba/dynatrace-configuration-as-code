@@ -24,6 +24,7 @@ import (
 
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
 	"github.com/dynatrace/dynatrace-configuration-as-code/v2/internal/log"
@@ -592,6 +593,8 @@ func TestDeployConfigGraph_DoesNotWarnWhenSkippedChildDependsOnSkippedParent(t *
 		ConfigId: "child-dashboard",
 	}
 
+	referencedPropertyName := "id"
+
 	projects := []project.Project{
 		{
 			Id: projectId,
@@ -623,7 +626,7 @@ func TestDeployConfigGraph_DoesNotWarnWhenSkippedChildDependsOnSkippedParent(t *
 									References: []parameter.ParameterReference{
 										{
 											Config:   parentCoordinate,
-											Property: "id",
+											Property: referencedPropertyName,
 										},
 									},
 								},
@@ -635,6 +638,15 @@ func TestDeployConfigGraph_DoesNotWarnWhenSkippedChildDependsOnSkippedParent(t *
 			},
 		},
 	}
+
+	environments := []string{
+		environmentName,
+	}
+
+	graphs := graph.New(projects, environments)
+	components, err := graphs.GetIndependentlySortedConfigs(environmentName)
+	assert.NoError(t, err)
+	assert.Len(t, components, 1, "Expected single dependency component containing both skipped configs")
 
 	dummyClient := dtclient.DummyConfigClient{}
 	clientSet := client.ClientSet{ConfigClient: &dummyClient, SettingsClient: &dtclient.DummySettingsClient{}}
@@ -648,12 +660,17 @@ func TestDeployConfigGraph_DoesNotWarnWhenSkippedChildDependsOnSkippedParent(t *
 	log.PrepareLogging(t.Context(), afero.NewMemMapFs(), false, &logSpy, false, false)
 
 	errs := deploy.DeployForAllEnvironments(t.Context(), projects, clients, deploy.DeployConfigsOptions{})
-	assert.NoError(t, errs)
+	require.NoError(t, errs)
 	assert.Zero(t, dummyClient.CreatedObjects())
 
 	// Verify that the warning message does NOT appear in logs
 	logOutput := logSpy.String()
-	assert.NotContains(t, logOutput, "Skipping deployment of", "Should not warn when both parent and child are explicitly skipped")
+	assert.NotContains(t, logOutput, "level=WARN", "Should not warn when both parent and child are explicitly skipped")
+
+	// Verify that INFO message IS logged for the explicitly skipped child
+	assert.Contains(t, logOutput, "level=INFO", "Should log INFO when skipped child depends on skipped parent")
+	assert.Contains(t, logOutput, childCoordinate.String(), "INFO log should mention the child configuration")
+	assert.Contains(t, logOutput, `msg="Skipping deployment of config"`, "INFO log should have the skip message")
 }
 
 func TestDeployConfigGraph_WarnsWhenNonSkippedChildDependsOnSkippedParent(t *testing.T) {
@@ -673,6 +690,8 @@ func TestDeployConfigGraph_WarnsWhenNonSkippedChildDependsOnSkippedParent(t *tes
 		ConfigId: "child-dashboard",
 	}
 
+	referencedPropertyName := "id"
+
 	projects := []project.Project{
 		{
 			Id: projectId,
@@ -704,7 +723,7 @@ func TestDeployConfigGraph_WarnsWhenNonSkippedChildDependsOnSkippedParent(t *tes
 									References: []parameter.ParameterReference{
 										{
 											Config:   parentCoordinate,
-											Property: "id",
+											Property: referencedPropertyName,
 										},
 									},
 								},
@@ -716,6 +735,15 @@ func TestDeployConfigGraph_WarnsWhenNonSkippedChildDependsOnSkippedParent(t *tes
 			},
 		},
 	}
+
+	environments := []string{
+		environmentName,
+	}
+
+	graphs := graph.New(projects, environments)
+	components, err := graphs.GetIndependentlySortedConfigs(environmentName)
+	assert.NoError(t, err)
+	assert.Len(t, components, 1, "Expected single dependency component containing both configs")
 
 	dummyClient := dtclient.DummyConfigClient{}
 	clientSet := client.ClientSet{ConfigClient: &dummyClient, SettingsClient: &dtclient.DummySettingsClient{}}
@@ -729,7 +757,7 @@ func TestDeployConfigGraph_WarnsWhenNonSkippedChildDependsOnSkippedParent(t *tes
 	log.PrepareLogging(t.Context(), afero.NewMemMapFs(), false, &logSpy, false, false)
 
 	errs := deploy.DeployForAllEnvironments(t.Context(), projects, clients, deploy.DeployConfigsOptions{})
-	assert.NoError(t, errs)
+	require.NoError(t, errs)
 	assert.Zero(t, dummyClient.CreatedObjects())
 
 	// Verify that the warning message DOES appear in logs
