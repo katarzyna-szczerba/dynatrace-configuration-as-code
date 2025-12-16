@@ -278,7 +278,6 @@ func deployNode(ctx context.Context, n graph.ConfigNode, configGraph graph.Confi
 	report.GetReporterFromContextOrDiscard(ctx).ReportSuccessfulDeployment(n.Config.Coordinate, objectID, details)
 	slog.InfoContext(ctx, "Deployment successful", statusDeployedAttr())
 	return nil
-
 }
 
 func getObjectIDFromProperties(properties parameter.Properties) (string, error) {
